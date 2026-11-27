@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+    inputs:
+      notify_test:
+        description: 'Discord通知テストのみ（ビルドしない）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -15,6 +20,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch' || inputs.notify_test != true
     runs-on: ubuntu-24.04
     outputs:
       needed: ${{ steps.release.outputs.needed }}
@@ -127,3 +133,88 @@ jobs:
           set -euo pipefail
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$MARKER" -f sha="$GITHUB_SHA"
           printf 'Built FinaSU %s. Download artifacts from this workflow run. No device flashing was performed.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  notify-start:
+    needs: check
+    if: ${{ always() && !cancelled() && (inputs.notify_test == true || (needs.check.result == 'success' && needs.check.outputs.needed == 'true')) }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Send Discord start or test notification
+        continue-on-error: true
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          TEST_ONLY: ${{ inputs.notify_test }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$WEBHOOK" ]]; then
+            echo "::warning::DISCORD_WEBHOOK_URL is not configured."
+            exit 1
+          fi
+          if [[ "$TEST_ONLY" == "true" ]]; then
+            title="🔔 FinaSU Discord通知テスト"
+            description="通知設定が正常に動作しています。カーネルのビルドは実行していません。"
+          else
+            title="🆕 FinaSU $RELEASE_TAG のビルド開始"
+            description="POCO X7 Pro用の新しいカーネルをビルドしています。完了後に結果を通知します。"
+          fi
+          jq -n --arg title "$title" --arg description "$description" --arg url "$RUN_URL" \
+            '{username:"FinaSU Auto Build",allowed_mentions:{parse:[]},embeds:[{title:$title,description:$description,url:$url,color:3447003,footer:{text:"POCO X7 Pro | GitHub Actions"}}]}' > "$RUNNER_TEMP/discord.json"
+          if ! curl --silent --fail --max-time 30 --retry 2 --output /dev/null -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/discord.json" "$WEBHOOK"; then
+            echo "::warning::Discord webhook delivery failed."
+            exit 1
+          fi
+
+  notify-result:
+    needs: [check, manager, verify, build, record]
+    if: ${{ always() && !cancelled() && inputs.notify_test != true && (needs.check.outputs.needed == 'true' || needs.check.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: Send Discord build result
+        continue-on-error: true
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          MANAGER_VERSION: ${{ needs.manager.outputs.managerVer }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          MANAGER_RESULT: ${{ needs.manager.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          RECORD_RESULT: ${{ needs.record.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$WEBHOOK" ]]; then
+            echo "::warning::DISCORD_WEBHOOK_URL is not configured."
+            exit 1
+          fi
+          if [[ "$BUILD_RESULT" == "success" && "$RECORD_RESULT" == "success" ]]; then
+            title="✅ FinaSU $RELEASE_TAG の更新準備完了！"
+            color=5763719
+            description="POCO X7 Pro用カーネルのビルドが成功しました。端末への書き込みは手動で行ってください。"
+            artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" 2>/dev/null || echo '{}')"
+            kernel_id="$(jq -r '[.artifacts[]? | select(.expired == false and (.name | contains("AnyKernel3")))][0].id // empty' <<< "$artifacts")"
+            manager_id="$(jq -r '[.artifacts[]? | select(.expired == false and (.name | contains("Manager")))][0].id // empty' <<< "$artifacts")"
+            kernel_url="$RUN_URL"
+            manager_url="$RUN_URL"
+            [[ -z "$kernel_id" ]] || kernel_url="$RUN_URL/artifacts/$kernel_id"
+            [[ -z "$manager_id" ]] || manager_url="$RUN_URL/artifacts/$manager_id"
+            description="$description"$'\n\n'"[カーネル ZIP / IMG]($kernel_url)"$'\n'"[Manager APK]($manager_url)"$'\n'"[すべての成果物]($RUN_URL)"
+          else
+            title="❌ FinaSU $RELEASE_TAG の更新処理に失敗"
+            color=15548997
+            description="確認: $CHECK_RESULT / Manager: $MANAGER_RESULT / 照合: $VERIFY_RESULT / ビルド: $BUILD_RESULT / 記録: $RECORD_RESULT"$'\n'"[実行ログを確認]($RUN_URL)"
+          fi
+          jq -n --arg title "$title" --arg description "$description" --arg url "$RUN_URL" --arg version "${MANAGER_VERSION:-不明}" --argjson color "$color" \
+            '{username:"FinaSU Auto Build",allowed_mentions:{parse:[]},embeds:[{title:$title,description:$description,url:$url,color:$color,fields:[{name:"Manager build",value:$version,inline:true},{name:"Kernel",value:"6.6.118 / android15",inline:true}],footer:{text:"POCO X7 Pro | GitHub Actions"}}]}' > "$RUNNER_TEMP/discord.json"
+          if ! curl --silent --fail --max-time 30 --retry 2 --output /dev/null -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/discord.json" "$WEBHOOK"; then
+            echo "::warning::Discord webhook delivery failed."
+            exit 1
+          fi
