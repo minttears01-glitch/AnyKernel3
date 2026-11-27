@@ -1,0 +1,129 @@
+name: FinaSU Auto Build - POCO X7 Pro
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: finasu-auto-rodin
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      needed: ${{ steps.release.outputs.needed }}
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      marker: ${{ steps.release.outputs.marker }}
+    steps:
+      - name: Check official stable FinaSU release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$(gh api repos/LyraVoid/FinaSU/releases/latest)"
+          jq -e '.draft == false and .prerelease == false and any(.assets[]?; (.name | test("\\.apk$"; "i")) and (.name | test("debug|spoofed"; "i") | not))' <<< "$release" >/dev/null
+          tag="$(jq -er '.tag_name' <<< "$release")"
+          release_id="$(jq -er '.id | tostring' <<< "$release")"
+          encoded_tag="$(jq -rn --arg tag "$tag" '$tag | @uri')"
+          commit="$(gh api "repos/LyraVoid/FinaSU/commits/$encoded_tag" --jq '.sha')"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$release_id" =~ ^[0-9]+$ ]]
+          marker="auto-finasu-rodin-$release_id-${commit:0:12}"
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$marker")"
+          needed=true
+          if jq -e --arg ref "refs/tags/$marker" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            needed=false
+          fi
+          printf 'needed=%s\ntag=%s\ncommit=%s\nmarker=%s\n' "$needed" "$tag" "$commit" "$marker" >> "$GITHUB_OUTPUT"
+          printf 'FinaSU stable: %s (%s); build needed: %s\n' "$tag" "$commit" "$needed" >> "$GITHUB_STEP_SUMMARY"
+
+  manager:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/get-manager.yml
+    secrets: inherit
+    with:
+      kernelsu_variant: FinaSU
+      build_channel: '正式 (Release)'
+      ksu_mode: '关闭'
+      use_nomount: true
+      use_zram: false
+      use_bbg: false
+      use_net_enhance: false
+      use_rekernel: false
+      use_kpm: false
+      cve_2026_43499_patch: true
+      droidspaces: 'off'
+      droidspaces_ntsync: false
+      artifact_upload_mode: '上传全部'
+
+  verify:
+    needs: [check, manager]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the exact stable release and manager certificate
+        env:
+          EXPECTED_TAG: ${{ needs.check.outputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.check.outputs.commit }}
+          ACTUAL_TAG: ${{ needs.manager.outputs.channelTag }}
+          ACTUAL_COMMIT: ${{ needs.manager.outputs.ksuCommit }}
+          CERT_SIZE: ${{ needs.manager.outputs.managerCertSize }}
+          CERT_HASH: ${{ needs.manager.outputs.managerCertHash }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPECTED_TAG" != "$ACTUAL_TAG" || "$EXPECTED_COMMIT" != "$ACTUAL_COMMIT" || -z "$CERT_SIZE" || -z "$CERT_HASH" ]]; then
+            echo "::error::Stable release or manager certificate could not be verified. Refusing to build a fallback revision."
+            exit 1
+          fi
+
+  build:
+    needs: [check, manager, verify]
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    with:
+      android_version: android15
+      kernel_version: '6.6'
+      sub_level: '118'
+      os_patch_level: '2026-01'
+      revision: r1
+      ksu_variant: FinaSU
+      build_channel: '正式 (Release)'
+      ksu_commit: ${{ needs.manager.outputs.ksuCommit }}
+      ksu_cert_size: ${{ needs.manager.outputs.managerCertSize }}
+      ksu_cert_hash: ${{ needs.manager.outputs.managerCertHash }}
+      use_zram: false
+      use_bbg: false
+      use_net_enhance: false
+      use_kpm: false
+      use_rekernel: false
+      use_nomount: true
+      cve_2026_43499_patch: true
+      enable_susfs: true
+      ksu_mode: '关闭'
+      supp_op: false
+      droidspaces: 'off'
+      droidspaces_ntsync: false
+      artifact_upload_mode: '上传全部'
+
+  record:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record successful build (prevent duplicate builds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: ${{ needs.check.outputs.marker }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$MARKER" -f sha="$GITHUB_SHA"
+          printf 'Built FinaSU %s. Download artifacts from this workflow run. No device flashing was performed.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
