@@ -43,7 +43,7 @@ jobs:
           commit="$(gh api "repos/LyraVoid/FinaSU/commits/$encoded_tag" --jq '.sha')"
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           [[ "$release_id" =~ ^[0-9]+$ ]]
-          marker="auto-finasu-rodin-$release_id-${commit:0:12}"
+          marker="auto-finasu-rodin-$release_id-${commit:0:12}-ds678-zram-net-rekernel"
           refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$marker")"
           needed=true
           if jq -e --arg ref "refs/tags/$marker" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
@@ -62,13 +62,13 @@ jobs:
       build_channel: '正式 (Release)'
       ksu_mode: '关闭'
       use_nomount: true
-      use_zram: false
+      use_zram: true
       use_bbg: false
-      use_net_enhance: false
-      use_rekernel: false
+      use_net_enhance: true
+      use_rekernel: true
       use_kpm: false
       cve_2026_43499_patch: true
-      droidspaces: 'off'
+      droidspaces: '678'
       droidspaces_ntsync: false
       artifact_upload_mode: '上传全部'
 
@@ -106,17 +106,17 @@ jobs:
       ksu_commit: ${{ needs.manager.outputs.ksuCommit }}
       ksu_cert_size: ${{ needs.manager.outputs.managerCertSize }}
       ksu_cert_hash: ${{ needs.manager.outputs.managerCertHash }}
-      use_zram: false
+      use_zram: true
       use_bbg: false
-      use_net_enhance: false
+      use_net_enhance: true
       use_kpm: false
-      use_rekernel: false
+      use_rekernel: true
       use_nomount: true
       cve_2026_43499_patch: true
       enable_susfs: true
       ksu_mode: '关闭'
       supp_op: false
-      droidspaces: 'off'
+      droidspaces: '678'
       droidspaces_ntsync: false
       artifact_upload_mode: '上传全部'
 
