@@ -1769,7 +1769,7 @@ jobs:
 
             DATESTR="$NORMALIZED_TIME"
           else
-            DATESTR="$(TZ='CST-8' date +'%a %b %d %T UTC %Y')"
+            DATESTR="$(LC_ALL=C TZ=Asia/Tokyo date +'%a %b %d %T %Z %Y')"
           fi
 
           echo "使用构建时间: $DATESTR"
