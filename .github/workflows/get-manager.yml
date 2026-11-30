@@ -67,7 +67,7 @@ on:
         type: string
         default: ""
       build_time:
-        description: "自定义构建时间（留空=自动获取当前北京时间）"
+        description: "カスタムビルド時刻（空欄＝日本時間で自動設定）"
         required: false
         type: string
         default: ""
@@ -928,7 +928,7 @@ jobs:
           VER_ROW="${{ inputs.version }}"
           [ -n "$VER_ROW" ] || VER_ROW="デフォルト"
           TIME_ROW="${{ inputs.build_time }}"
-          [ -n "$TIME_ROW" ] || TIME_ROW="自動（北京時間）"
+          [ -n "$TIME_ROW" ] || TIME_ROW="自動（日本時間・JST）"
 
           case "${{ inputs.artifact_upload_mode }}" in
             "上传全部") UPLOAD_ROW="すべてアップロード" ;;
