@@ -874,15 +874,15 @@ jobs:
         if: steps.add_KSU.outcome == 'failure'
         run: echo "下载CI构建的KSU失败!"
 
-      - name: 构建总结
+      - name: ビルド概要
         if: always()
         run: |
           VARIANT="${{ inputs.kernelsu_variant }}"
           MANAGER_VER="${{ steps.add_KSU.outputs.managerVer }}"
           if [ "${{ inputs.ksu_mode }}" = "禁用KSU" ]; then
-            MANAGER_VER="未集成"
+            MANAGER_VER="未組み込み"
           fi
-          [ -n "$MANAGER_VER" ] || MANAGER_VER="未获取"
+          [ -n "$MANAGER_VER" ] || MANAGER_VER="未取得"
 
           # SukiSU-Nova 跳过「选择管理器来源」步骤，CHANNEL_KIND 从未写入 env；
           # 与 add_KSU 的兜底一致，直接按输入判断通道
@@ -895,66 +895,72 @@ jobs:
           fi
 
           case "${CHANNEL_KIND:-}" in
-            latest) CH_LABEL="最新通道（HEAD）" ;;
-            *)      CH_LABEL="正式通道（Release）" ;;
+            latest) CH_LABEL="最新チャンネル（HEAD）" ;;
+            *)      CH_LABEL="正式リリース（Release）" ;;
           esac
 
-          flag() { [ "$1" = "true" ] && echo "✅ 启用" || echo "➖ 关闭"; }
+          flag() { [ "$1" = "true" ] && echo "✅ 有効" || echo "➖ 無効"; }
 
           if [ "${{ inputs.ksu_mode }}" = "关闭" ]; then
-            SUS_ROW="✅ 启用"
+            SUS_ROW="✅ 有効"
           else
-            SUS_ROW="⛔ 禁用"
+            SUS_ROW="⛔ 無効"
           fi
 
           DS_RAW="${{ inputs.droidspaces }}"
           DS_SLOT="${DS_RAW%% *}"
           if [ -z "$DS_SLOT" ] || [ "$DS_SLOT" = "off" ]; then
-            DS_ROW="➖ 关闭"
+            DS_ROW="➖ 無効"
           elif [ "${{ inputs.droidspaces_ntsync }}" = "true" ]; then
-            DS_ROW="✅ 槽位 $DS_SLOT + NTSync"
+            DS_ROW="✅ スロット $DS_SLOT + NTSync"
           else
-            DS_ROW="✅ 槽位 $DS_SLOT"
+            DS_ROW="✅ スロット $DS_SLOT"
           fi
 
           if [ "${{ inputs.use_kpm }}" != "true" ]; then
-            KPM_ROW="➖ 关闭"
+            KPM_ROW="➖ 無効"
           elif [ "$VARIANT" = "FinaSU" ]; then
-            KPM_ROW="⚠️ 已选，FinaSU 不支持（将忽略）"
+            KPM_ROW="⚠️ 選択済み・FinaSU非対応（無視）"
           else
-            KPM_ROW="✅ 启用"
+            KPM_ROW="✅ 有効"
           fi
 
           VER_ROW="${{ inputs.version }}"
-          [ -n "$VER_ROW" ] || VER_ROW="默认"
+          [ -n "$VER_ROW" ] || VER_ROW="デフォルト"
           TIME_ROW="${{ inputs.build_time }}"
-          [ -n "$TIME_ROW" ] || TIME_ROW="自动（当前北京时间）"
+          [ -n "$TIME_ROW" ] || TIME_ROW="自動（北京時間）"
+
+          case "${{ inputs.artifact_upload_mode }}" in
+            "上传全部") UPLOAD_ROW="すべてアップロード" ;;
+            "仅上传 AnyKernel3.zip") UPLOAD_ROW="AnyKernel3.zip のみアップロード" ;;
+            *) UPLOAD_ROW="${{ inputs.artifact_upload_mode }}" ;;
+          esac
 
           {
-            echo "## 📊 构建总结"
+            echo "## 📊 ビルド概要"
             echo ""
             if [ "${{ inputs.ksu_mode }}" = "禁用KSU" ]; then
-              echo "**未集成 KernelSU** · $CH_LABEL"
+              echo "**KernelSU 未組み込み** · $CH_LABEL"
             else
-              echo "**$VARIANT** · 管理器 \`$MANAGER_VER\` · $CH_LABEL"
+              echo "**$VARIANT** · Manager \`$MANAGER_VER\` · $CH_LABEL"
             fi
             echo ""
-            echo "### ⚙️ 构建选项"
+            echo "### ⚙️ ビルド設定"
             echo ""
-            echo "| 功能 | 选择 |"
+            echo "| 機能 | 設定 |"
             echo "|:---|:---|"
             echo "| SUSFS | $SUS_ROW |"
-            echo "| Droidspaces 容器 | $DS_ROW |"
-            echo "| ZRAM 压缩 | $(flag "${{ inputs.use_zram }}") |"
-            echo "| BBG 基带保护 | $(flag "${{ inputs.use_bbg }}") |"
-            echo "| 网络增强 | $(flag "${{ inputs.use_net_enhance }}") |"
-            echo "| Re-Kernel 驱动 | $(flag "${{ inputs.use_rekernel }}") |"
+            echo "| Droidspaces コンテナ | $DS_ROW |"
+            echo "| ZRAM 圧縮 | $(flag "${{ inputs.use_zram }}") |"
+            echo "| BBG ベースバンド保護 | $(flag "${{ inputs.use_bbg }}") |"
+            echo "| ネットワーク強化 | $(flag "${{ inputs.use_net_enhance }}") |"
+            echo "| Re-Kernel ドライバー | $(flag "${{ inputs.use_rekernel }}") |"
             echo "| KPM | $KPM_ROW |"
-            echo "| NoMount 元模块 | $(flag "${{ inputs.use_nomount }}") |"
-            echo "| \`CVE-2026-43499\` 修复 | $(flag "${{ inputs.cve_2026_43499_patch }}") |"
-            echo "| 产物上传模式 | ${{ inputs.artifact_upload_mode }} |"
-            echo "| 自定义内核版本名 | ${VER_ROW} |"
-            echo "| 自定义构建时间 | ${TIME_ROW} |"
+            echo "| NoMount メタモジュール | $(flag "${{ inputs.use_nomount }}") |"
+            echo "| \`CVE-2026-43499\` 修正 | $(flag "${{ inputs.cve_2026_43499_patch }}") |"
+            echo "| 成果物のアップロード | $UPLOAD_ROW |"
+            echo "| カスタムカーネルバージョン名 | ${VER_ROW} |"
+            echo "| カスタムビルド時刻 | ${TIME_ROW} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传APK
