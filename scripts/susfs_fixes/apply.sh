@@ -81,8 +81,27 @@ verify_finasu_native_susfs() {
 
   # my_* 符号已全局导出（6.6/6.12 主补丁在 security/selinux/{hooks,selinuxfs}.c 内联调用）
   for SYM in my_write_context my_write_access my_setprocattr; do
-    grep -qE "^(ssize_t|int) $SYM\(" "$FINASU_KSU/feature/selinux_hide.c" \
-      || { echo "::error::FinaSU selinux_hide.c 未全局导出 $SYM（SUSFS 内联 SELinux 钩子将无法链接）" >&2; exit 1; }
+    if grep -qE "^(ssize_t|int) $SYM\(" "$FINASU_KSU/feature/selinux_hide.c"; then
+      continue
+    fi
+    # FinaSU v1.8.1: my_setprocattr uses a linkage macro. Accept it only
+    # when the CONFIG_KSU_SUSFS branch makes the macro empty (global).
+    if [ "$SYM" = my_setprocattr ] \
+      && grep -qE '^KSU_SETPROCATTR_LINKAGE int __nocfi my_setprocattr\(' "$FINASU_KSU/feature/selinux_hide.c" \
+      && awk '
+        /^#ifdef CONFIG_KSU_SUSFS[[:space:]]*$/ {
+          if ((getline) > 0 && $0 ~ /^#define KSU_SETPROCATTR_LINKAGE[[:space:]]*$/ &&
+              (getline) > 0 && $0 ~ /^#else[[:space:]]*$/ &&
+              (getline) > 0 && $0 ~ /^#define KSU_SETPROCATTR_LINKAGE static[[:space:]]*$/ &&
+              (getline) > 0 && $0 ~ /^#endif[[:space:]]*$/) ok=1
+        }
+        END { exit !ok }
+      ' "$FINASU_KSU/feature/selinux_hide.c"; then
+      echo "FinaSU: my_setprocattr linkage macro verified for SUSFS"
+      continue
+    fi
+    echo "::error::FinaSU selinux_hide.c 未全局导出 $SYM（SUSFS 内联 SELinux 钩子将无法链接）" >&2
+    exit 1
   done
 
   # susfs_init() 由驱动 init 原生调用
